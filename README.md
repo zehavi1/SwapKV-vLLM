@@ -73,7 +73,66 @@ python -c "import vllm; print('vLLM installed successfully')"
 
 If you see `vLLM installed successfully`, the installation is complete.
 
+<br>
 
 # Running TinyStories
+## Step 1: Download the Model Files
 
+Due to SSL certificate issues, downloaded the model files manually from [Hugging Face](https://huggingface.co/arnir0/Tiny-LLM/tree/main).
+<br>
+Place the downloaded files inside a folder named *Tiny-LLM*.
+
+---
+
+## Step 2: Organize Your Project
+Create a project folder like this:
+
+```bash
+run-tiny-llm/
+├── Tiny-LLM/        # model files
+└── run-model.py     # script to run the model
+```
+
+---
+
+## Step 3: Create the Python Script
+
+Inside run-model.py, add:
+
+```python
+from vllm import LLM, SamplingParams
+
+def main():
+    llm = LLM(model="./Tiny-LLM")
+
+    params = SamplingParams(
+        temperature=0.7,
+        max_tokens=200
+    )
+
+    prompt = "Once upon a time in a magical forest,"
+
+    for output in llm.generate([prompt], sampling_params=params):
+        print(output.outputs[0].text)
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+## Step 4: Run the Model
+
+Activate your virtual environment and execute the script:
+
+```bash
+cd run-tiny-llm
+source ~/vllm_cpu_env/bin/activate
+python run-model.py
+```
+
+The model will generate text and display it in the console.
+
+
+<br>
 # Debugging vLLM Cpu version
