@@ -1,5 +1,3 @@
-# vLLM_Research
-
 # vLLM - CPU-Only Source Installation
 
 This guide explains how to install **vLLM** from source on a CPU-only machine using [Ubuntu 24.04 WSL](https://apps.microsoft.com/detail/9nz3klhxdjp5?hl=en-US&gl=IL)
@@ -74,3 +72,8 @@ python -c "import vllm; print('vLLM installed successfully')"
 ```
 
 If you see `vLLM installed successfully`, the installation is complete.
+
+
+# Running TinyStories
+
+# Debugging vLLM Cpu version
