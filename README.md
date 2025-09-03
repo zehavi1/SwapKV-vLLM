@@ -50,7 +50,7 @@ git checkout v0.10.1.1
 
 ```bash
 pip install setuptools_scm
-pip install -r requirements/cpu-builc.txt --extra-index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements/cpu-build.txt --extra-index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements/cpu.txt --extra-index-url https://download.pytorch.org/whl/cpu
 
 ```
@@ -59,8 +59,17 @@ pip install -r requirements/cpu.txt --extra-index-url https://download.pytorch.o
 
 ## Step 6: Install vLLM from Source (CPU Only)
 
+You can choose one of the following installation methods: 
+
+**Regular install:**
 ```bash
 VLLM_TARGET_DEVICE=cpu python setup.py install
+```
+
+**Editable install (for development):**
+```bash
+VLLM_TARGET_DEVICE=cpu CMAKE_ARGS="-DVLLM_TARGET_DEVICE=cpu" pip install -e . --no-build-isolation
+Copy code
 ```
 
 ---
@@ -135,4 +144,5 @@ The model will generate text and display it in the console.
 
 
 <br>
+
 # Debugging vLLM Cpu version
