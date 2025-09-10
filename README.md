@@ -69,7 +69,6 @@ VLLM_TARGET_DEVICE=cpu python setup.py install
 **Editable install (for development):**
 ```bash
 VLLM_TARGET_DEVICE=cpu CMAKE_ARGS="-DVLLM_TARGET_DEVICE=cpu" pip install -e . --no-build-isolation
-Copy code
 ```
 
 ---
