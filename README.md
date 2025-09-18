@@ -81,7 +81,9 @@ python -c "import vllm; print('vLLM installed successfully')"
 
 If you see `vLLM installed successfully`, the installation is complete.
 
+
 <br>
+
 
 # Running TinyStories
 ## Step 1: Download the Model Files
@@ -144,4 +146,68 @@ The model will generate text and display it in the console.
 
 <br>
 
-# Debugging vLLM Cpu version
+
+# Debug Build (C++ with GDB)
+
+If you want to debug inside the C++ source code with no compiler optimizations, follow these steps:
+
+## Step 1. Install required tools:
+```bash
+sudo apt install -y ccache ninja-build
+```
+
+---
+
+## Step 2. Generate CMake presets:
+```bash
+python tools/generate_cmake_presets.py --force-overwrite
+```
+When prompted about nvcc, press Enter (this is for GPU and can be ignored).
+
+---
+
+## Step 3: Update CMakeUserPresets.json
+
+After running generate_cmake_presets.py, open the generated file vllm/CMakeUserPresets.json.
+<br>
+Modify the preset as follows:
+
+Changes:
+
+```name:``` change from ```release``` → ```debug```
+<br>
+```binaryDir:``` change to ```cmake-build-debug```
+<br>
+```CMAKE_BUILD_TYPE:``` change to ```Debug```
+
+Additions (inside the "configurePresets" section):
+
+```"CMAKE_C_FLAGS": "-O0 -g"```
+<br>
+```"CMAKE_CXX_FLAGS": "-O0 -g"```
+<br>
+```"VLLM_TARGET_DEVICE": "cpu"```
+
+---
+
+## Step 4. Configure the build:
+```bash
+cmake --preset debug
+```
+
+---
+
+## Step 5. Build and install (rerun this after every change):
+ ```bash
+cmake --build --preset debug --target install
+```
+
+
+<br>
+
+
+# Debugging with GDB :
+
+After building vLLM in Debug mode, simply run your Python script and then attach GDB to the running Python process. 
+<br>
+From there, you can set breakpoints in the C++ source files and step through execution.
