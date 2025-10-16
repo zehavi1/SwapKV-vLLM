@@ -146,6 +146,19 @@ The model will generate text and display it in the console.
 
 <br>
 
+# VS Code Setup (Recommended Extensions)
+
+For better development and debugging experience in VS Code, install the following extensions
+
+
+| Extension            | ID                                  |
+| -------------------- | ----------------------------------- |
+| Python               | `ms-python.python`                  |
+| C/C++ Extension Pack | `ms-vscode.cpptools-extension-pack` |
+
+
+<br>
+
 
 # Debug Build (C++ with GDB)
 
