@@ -1,3 +1,6 @@
+import nvtx
+from vllm.distributed.kv_transfer.kv_connector.v1.nvtx_range import nvtx_range
+
 from vllm.config import VllmConfig
 from vllm.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorBase_V1, KVConnectorMetadata, KVConnectorRole
@@ -6,8 +9,8 @@ from vllm.distributed.kv_transfer.kv_connector.v1.hbm_dram_manager import (
     TensorPool, HbmDramManager
 )
 from vllm.v1.core.sched.output import SchedulerOutput
-
-
+import os, sys
+from pathlib import Path
 import torch
 from vllm.logger import init_logger
 
@@ -62,12 +65,14 @@ class HbmDramConnector(KVConnectorBase_V1):
                     pool_bytes, pool_name, use_dev_shm, self._target_device)
         logger.info(vllm_config.kv_transfer_config)
 
+    @nvtx_range(color="blue")
     def start_load_kv(self, forward_context, **kwargs):
         """
         Store forward_context so we can reach layers' kv_cache tensors.
         """
         self.forward_context = forward_context
 
+    @nvtx_range(color="green")
     def wait_for_layer_load(self, layer_name: str) -> None:
         """
         Restore a single layer's full KV tensor from DRAM → HBM and copy into the
@@ -115,6 +120,7 @@ class HbmDramConnector(KVConnectorBase_V1):
 
         logger.info("Loaded KV cache for layer %s from DRAM into %s", layer_name, device_str)
 
+    @nvtx_range(color="red")
     def save_kv_layer(self, layer_name: str, kv_layer: torch.Tensor,
                       attn_metadata: "AttentionMetadata", **kwargs) -> None:
         """
@@ -122,11 +128,11 @@ class HbmDramConnector(KVConnectorBase_V1):
 
         This replaces prior GPU→CPU→SSD safetensors saving.
         """
-        # Send the live GPU tensor to DRAM via the manager.
-        self.manager.hbm_to_dram(layer_name, kv_layer)
+        with nvtx.annotate(f"Save KV cache", color="pink"):
+            # Send the live GPU tensor to DRAM via the manager.
+            self.manager.hbm_to_dram(layer_name, kv_layer)
 
-        # Optional: debug mode — overwrite live GPU values to verify load correctness later.
-        if self._debug_overwrite_255:
+        with nvtx.annotate(f"Overwrite KV cache", color="orange"):
             kv_layer.fill_(255)
 
         logger.info("Saved KV cache for layer %s to DRAM (pool-backed).", layer_name)

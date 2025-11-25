@@ -10,7 +10,9 @@ import ctypes
 import fcntl
 import resource
 import logging
+import threading
 from typing import Dict, Tuple, Optional, List, Literal
+from collections import OrderedDict
 
 import numpy as np
 
@@ -136,6 +138,10 @@ class TensorPool:
 
         self.free_offsets: List[Tuple[int, int]] = [(0, self.pool_size)]
         self.mapping_table: Dict[str, TensorRef] = {}
+        
+        # LRU tracking for eviction
+        self._lru: OrderedDict[str, int] = OrderedDict()  # name -> nbytes_aligned
+        self._lock = threading.RLock()  # Protect concurrent access to pool state
 
         self._pinned_staging: Optional[torch.Tensor] = None
         self._cuda_stream = torch.cuda.Stream() if torch.cuda.is_available() else None
@@ -168,6 +174,33 @@ class TensorPool:
                 merged.append((start, size))
         self.free_offsets = merged
 
+    def _free_least_recently_used(self) -> Optional[str]:
+        """
+        Evict the least-recently-used tensor from the pool.
+        Removes from LRU tracking and calls free_tensor (which is NOT re-entrant).
+        Must be called WHILE holding self._lock.
+        Returns the name of the freed tensor, or None if nothing to evict.
+        """
+        if not self._lru:
+            return None
+        # popitem(last=False) gives the first (oldest) entry in OrderedDict
+        name, nbytes_aligned = self._lru.popitem(last=False)
+        print(f"[LRU evict] Evicting '{name}' ({nbytes_aligned} bytes)")
+        
+        # free_tensor will remove from mapping_table and coalesce blocks
+        # (called while holding lock, so no re-entrancy issue)
+        if name in self.mapping_table:
+            tref = self.mapping_table.pop(name)
+            nbytes = int(math.prod(tref._shape)) * torch.empty(0, dtype=tref._dtype).element_size()
+            nbytes_aligned_check = self._align_size(nbytes)
+            self.free_offsets.append((tref._offset, nbytes_aligned_check))
+            tref.mark_freed()
+            self._coalesce_free_blocks()
+            print(f"Freed tensor '{name}' ({nbytes} bytes) via LRU eviction")
+            self.print_memory_state()
+        
+        return name
+
     def _ensure_pinned_staging(self, nbytes: int):
         """Ensure pinned staging CPU tensor is large enough for transfers."""
         if self._pinned_staging is None or self._pinned_staging.element_size() * self._pinned_staging.numel() < nbytes:
@@ -179,17 +212,38 @@ class TensorPool:
         Save a tensor into the pool (copy). Returns a TensorRef.
         If tensor is on GPU, uses a pinned buffer + CUDA stream to perform GPU->CPU transfer
         with a single copy into the backing mmap region.
+        
+        If insufficient free space, evicts least-recently-used tensors until there's room.
         """
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Pool is closed")
+            
+            # If tensor with same name exists, free it first
+            if name in self.mapping_table:
+                self.free_tensor(name)
 
-        if self._closed:
-            raise RuntimeError("Pool is closed")
-        if name in self.mapping_table:
-            self.free_tensor(name)
+            nbytes = int(tensor.numel()) * tensor.element_size()
+            nbytes_aligned = self._align_size(nbytes)
+            
+            # Evict LRU tensors until we have enough free space
+            while True:
+                free_bytes = self.get_memory_state()["free_bytes"]
+                if free_bytes >= nbytes_aligned:
+                    print(f"Enough free space available: {free_bytes} bytes")
+                    break
+                print(f"not enough free space i have {free_bytes} bytes, need {nbytes_aligned} bytes, evicting LRU")
+                freed_name = self._free_least_recently_used()
+                if freed_name is None:
+                    # Nothing left to evict
+                    raise MemoryError(
+                        f"Not enough memory in pool even after evicting everything. "
+                        f"Requested {nbytes_aligned} bytes, pool_size={self.pool_size}"
+                    )
+            
+            offset = self._find_free_block(nbytes_aligned)
 
-        nbytes = int(tensor.numel()) * tensor.element_size()
-        nbytes_aligned = self._align_size(nbytes)
-        offset = self._find_free_block(nbytes_aligned)
-
+        # Copy data outside the lock (heavy operation)
         dest_ptr = ctypes.addressof(ctypes.c_char.from_buffer(self._mmap, offset))
         dest_buf = (ctypes.c_char * nbytes).from_address(dest_ptr)
 
@@ -213,8 +267,14 @@ class TensorPool:
             src_np = cpu_t.numpy().view(np.uint8).reshape(-1)
             ctypes.memmove(dest_buf, src_np.ctypes.data, nbytes)
 
-        tref = TensorRef(self, offset, tuple(tensor.shape), tensor.dtype)
-        self.mapping_table[name] = tref
+        # Update mapping_table and LRU (back under lock)
+        with self._lock:
+            tref = TensorRef(self, offset, tuple(tensor.shape), tensor.dtype)
+            self.mapping_table[name] = tref
+            
+            # Mark as most-recently-used (move to end of OrderedDict)
+            self._lru[name] = nbytes_aligned
+            self._lru.move_to_end(name, last=True)
         
         print(f"Saved tensor '{name}' ({nbytes} bytes) at offset {offset}")
         self.print_memory_state()
@@ -226,24 +286,33 @@ class TensorPool:
         Load a tensor from the pool into the requested device.
         If device is CUDA, uses pinned staging + dedicated CUDA stream for efficient H2D.
         Returns a fresh torch.Tensor on the requested device (copy).
+        
+        Marks the tensor as most-recently-used (protected from LRU eviction).
         """
-        if self._closed:
-            raise RuntimeError("Pool is closed")
-        if name not in self.mapping_table:
-            raise KeyError(f"Tensor {name} not found")
-        tref = self.mapping_table[name]
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Pool is closed")
+            if name not in self.mapping_table:
+                raise KeyError(f"Tensor {name} not found")
+            
+            tref = self.mapping_table[name]
+            # Mark as most-recently-used
+            if name in self._lru:
+                self._lru.move_to_end(name, last=True)
 
-        dtype_np = _TORCH2NP[tref._dtype]
-        itemsize = np.dtype(dtype_np).itemsize
-        count = int(math.prod(tref._shape))
-        nbytes = count * itemsize
+            dtype_np = _TORCH2NP[tref._dtype]
+            itemsize = np.dtype(dtype_np).itemsize
+            count = int(math.prod(tref._shape))
+            nbytes = count * itemsize
 
-        src_ptr = ctypes.addressof(ctypes.c_char.from_buffer(self._mmap, tref._offset))
-        src_buf = (ctypes.c_char * nbytes).from_address(src_ptr)
-        src_np_bytes = np.frombuffer(src_buf, dtype=np.uint8, count=nbytes)
+            src_ptr = ctypes.addressof(ctypes.c_char.from_buffer(self._mmap, tref._offset))
+            src_buf = (ctypes.c_char * nbytes).from_address(src_ptr)
+            src_np_bytes = np.frombuffer(src_buf, dtype=np.uint8, count=nbytes)
 
-        arr = src_np_bytes.view(dtype_np).reshape(tref._shape).copy()
+            arr = src_np_bytes.view(dtype_np).reshape(tref._shape).copy()
 
+        print(f"load tensor '{name}' ({nbytes} bytes) at offset {tref._offset}")
+        
         if isinstance(device, str):
             device = torch.device(device)
         if device.type == "cpu":
@@ -261,12 +330,14 @@ class TensorPool:
                     torch.cuda.synchronize()
             return out
 
+
     def free_tensor(self, name: str):
         if self._closed:
             raise RuntimeError("Pool is closed")
         if name not in self.mapping_table:
             raise KeyError(f"Tensor {name} not found")
         tref = self.mapping_table.pop(name)
+        self._lru.pop(name, None)  # Remove from LRU tracking
         nbytes = int(math.prod(tref._shape)) * torch.empty(0, dtype=tref._dtype).element_size()
         nbytes_aligned = self._align_size(nbytes)
         self.free_offsets.append((tref._offset, nbytes_aligned))
@@ -361,7 +432,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser("HBM<->DRAM demo using HbmDramManager")
     p.add_argument("--teammate-dir", type=str, default="/workspace/rachel_t",
                    help="The directory where the team's memory_alloc.py is located")
-    p.add_argument("--pool-bytes", type=int, default=2 * 1024**3,
+    p.add_argument("--pool-bytes", type=int, default= 2 * 1024**3,
                    help="The size of the pool in /dev/shm (bytes), e.g. 2GB")
     p.add_argument("--pool-name", type=str, default="kv_pool.bin",
                    help="The name of the memmap file in /dev/shm")
