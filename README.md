@@ -1,3 +1,112 @@
+SwapKV
+
+🚀 SwapKV – KV Cache Offloading for vLLM
+
+SwapKV is a research and engineering project that extends vLLM with a memory virtualization mechanism for the KV-cache, enabling efficient offloading between GPU (HBM) and CPU (DRAM).
+
+The goal is to support longer context lengths and better GPU memory utilization, while maintaining high inference performance.
+
+📌 Motivation
+
+Large Language Models require massive memory for storing the KV-cache during inference.
+On modern GPUs, HBM is fast but limited, which quickly becomes a bottleneck for long sequences and large batch sizes.
+
+SwapKV addresses this by:
+
+✅ Dynamically offloading KV-cache between GPU and CPU
+✅ Reducing GPU memory pressure
+✅ Enabling larger context windows
+✅ Preserving correctness and performance
+
+🧠 Core Concepts
+
+KV-cache virtualization across GPU and CPU memory
+
+Per-layer location tracking (HBM / DRAM)
+
+On-demand prefetch & eviction
+
+Integration with vLLM inference flow
+
+Memory-aware execution
+
+🏗 High-Level Architecture
+LLM Layers
+   │
+   ▼
+KV Cache per Layer
+   │
+   ├── GPU (HBM)  ← active layers
+   │
+   └── CPU (DRAM) ← offloaded layers
+          ▲
+          │
+     SwapKV Manager + Connector
+
+Key components:
+
+HBMDramManager – orchestrates transfers and synchronization
+
+DRAMConnector – data movement layer
+
+Layer location map – tracks where each KV block resides
+
+Integration points inside vLLM forward & scheduling flow
+
+⚙️ Features
+
+Transparent KV-cache offloading
+
+Layer-level memory management
+
+Fast DRAM staging using memmap/shared memory
+
+Correctness validation (hash checks)
+
+Performance telemetry & benchmarking
+
+📊 What We Explored
+
+KV-cache behavior during prefill vs decode
+
+Memory pressure tradeoffs
+
+Block size tuning
+
+GPU ↔ CPU transfer overhead
+
+Impact on TTFT and throughput
+
+📚 Learning Outcomes
+
+Deep understanding of LLM inference internals
+
+GPU/CPU memory hierarchy
+
+Large-scale open-source system navigation
+
+Performance-driven engineering
+
+Experimental design & profiling
+
+🚧 Project Status
+
+This is an active research prototype focused on:
+
+Functional correctness
+
+Architectural validation
+
+Performance exploration
+
+Future directions include smarter prefetch heuristics, adaptive eviction, and upstream integration.
+
+
+📎 Acknowledgments
+
+Thanks to the vLLM community and project mentors for guidance, reviews, and architectural insights.
+
+
 # vLLM - CPU-Only Source Installation
 
 This guide explains how to install **vLLM** from source on a CPU-only machine using [Ubuntu 24.04 WSL](https://apps.microsoft.com/detail/9nz3klhxdjp5?hl=en-US&gl=IL)
